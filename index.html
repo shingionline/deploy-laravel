@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="A clean Laravel deployment guide using GitHub Actions and a VPS.">
+    <meta name="author" content="GitHub Copilot">
+    <title>Laravel VPS Deployment with GitHub Actions</title>
+    <link rel="icon" href="favicon.ico" type="image/x-icon">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;700&display=swap"
+        rel="stylesheet">
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/themes/prism.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/plugins/toolbar/prism-toolbar.min.css">
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="page-shell">
+        <header class="hero">
+            <div class="eyebrow">Laravel Deployment Guide</div>
+            <h1>Automate Laravel VPS deployments with GitHub Actions</h1>
+            <p>
+                This page turns the original write-up into a copy-ready deployment guide. Every command,
+                script, and workflow block is syntax highlighted and can be copied directly from the page.
+            </p>
+
+            <div class="hero-meta">
+                <div class="meta-card">
+                    <strong>What you get</strong>
+                    A deployment script, a GitHub Actions workflow, and the SSH setup needed to connect your server to
+                    GitHub.
+                </div>
+                <div class="meta-card">
+                    <strong>Assumptions</strong>
+                    Your VPS already runs Laravel, Git is installed, and the project is hosted in a GitHub repository.
+                </div>
+                <div class="meta-card">
+                    <strong>Workflow trigger</strong>
+                    Pushes and pull requests targeting the <em>production</em> branch kick off the deploy pipeline.
+                </div>
+            </div>
+        </header>
+
+        <main>
+            <section class="summary-grid" aria-label="Quick summary">
+                <article class="summary-card">
+                    <h2>1. Prepare the server</h2>
+                    <p>Create deployment scripts and SSH keys on the VPS.</p>
+                </article>
+                <article class="summary-card">
+                    <h2>2. Add GitHub automation</h2>
+                    <p>Create a workflow that connects to the server and runs the deploy script.</p>
+                </article>
+                <article class="summary-card">
+                    <h2>3. Wire up authentication</h2>
+                    <p>Add repository secrets and deploy keys so both sides can authenticate safely.</p>
+                </article>
+            </section>
+
+            <section class="section" aria-labelledby="how-it-works">
+                <div class="section-heading">
+                    <div>
+                        <h2 id="how-it-works">How it works</h2>
+                        <p>
+                            Developers merge or push production-ready code to the <strong>production</strong> branch.
+                            GitHub Actions listens for that event, opens an SSH session to the VPS, and runs a deploy
+                            script
+                            that pulls code, installs dependencies, builds assets, migrates the database, and brings the
+                            app back online.
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="step-grid" aria-label="Deployment steps">
+                <article class="step">
+                    <div class="step-number">01</div>
+                    <h3>Create the deployment script</h3>
+                    <p>
+                        In the project root, create a <strong>.scripts</strong> directory and add
+                        <strong>deploy.sh</strong>.
+                        This script handles the full server-side deployment sequence.
+                    </p>
+
+                    <div class="code-panel">
+                        <div class="code-panel-header">
+                            <div>
+                                <strong>.scripts/deploy.sh</strong>
+                                <span>Shell script executed on the VPS</span>
+                            </div>
+                        </div>
+                        <pre><code class="language-bash">#!/bin/bash
+set -e
+
+echo "Deployment started ..."
+
+# Enter maintenance mode or continue if already down
+(php artisan down) || true
+
+# Pull the latest version of the app
+git pull origin production
+
+# Install PHP dependencies
+composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+# Refresh Laravel caches
+php artisan clear-compiled
+php artisan optimize
+
+# Build frontend assets
+npm run prod
+
+# Run database migrations
+php artisan migrate --force
+
+# Bring the application back online
+php artisan up
+
+echo "Deployment finished!"</code></pre>
+                    </div>
+
+                    <div class="note">
+                        <strong>Why this order matters</strong>
+                        Maintenance mode prevents users from hitting a half-deployed application while dependencies,
+                        assets, and migrations are being updated.
+                    </div>
+                </article>
+
+                <article class="step">
+                    <div class="step-number">02</div>
+                    <h3>Create the GitHub Actions workflow</h3>
+                    <p>
+                        Store workflows in <strong>.github/workflows</strong>. The job below runs whenever code is
+                        pushed
+                        or merged into the <strong>production</strong> branch.
+                    </p>
+
+                    <div class="code-panel">
+                        <div class="code-panel-header">
+                            <div>
+                                <strong>.github/workflows/deploy.yml</strong>
+                                <span>Workflow that connects via SSH and executes the deploy script</span>
+                            </div>
+                        </div>
+                        <pre><code class="language-yaml">name: Deploy
+
+on:
+  push:
+  branches:
+    - production
+  pull_request:
+  branches:
+    - production
+
+jobs:
+  deploy:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v2
+    - name: Deploy to server
+    uses: appleboy/ssh-action@master
+    with:
+      host: ${{ secrets.HOST }}
+      username: ${{ secrets.USERNAME }}
+      port: ${{ secrets.PORT }}
+      key: ${{ secrets.SSHKEY }}
+      script: "cd /var/www/html && ./.scripts/deploy.sh"</code></pre>
+                    </div>
+
+                    <div class="note">
+                        <strong>Branch strategy</strong>
+                        Keep deployment isolated to a dedicated <strong>production</strong> branch so only
+                        production-ready commits trigger releases.
+                    </div>
+                </article>
+
+                <article class="step">
+                    <div class="step-number">03</div>
+                    <h3>Commit and publish the deployment branch</h3>
+                    <p>
+                        After adding the new script and workflow, commit them and push a dedicated production branch to
+                        GitHub.
+                    </p>
+
+                    <div class="code-panel">
+                        <div class="code-panel-header">
+                            <div>
+                                <strong>Git commands</strong>
+                                <span>Run locally in your repository</span>
+                            </div>
+                        </div>
+                        <pre><code class="language-bash">git add .scripts/deploy.sh .github/workflows/deploy.yml
+git commit -m "Deployment automation"
+git checkout -b production
+git push -u origin production</code></pre>
+                    </div>
+                </article>
+
+                <article class="step">
+                    <div class="step-number">04</div>
+                    <h3>Generate SSH keys on the server</h3>
+                    <p>
+                        GitHub Actions needs a private key to authenticate to the server, and the server needs a public
+                        key setup so it can authenticate back to GitHub.
+                    </p>
+
+                    <div class="code-panel">
+                        <div class="code-panel-header">
+                            <div>
+                                <strong>Server commands</strong>
+                                <span>Generate and register your SSH key pair</span>
+                            </div>
+                        </div>
+                        <pre><code class="language-bash">ssh-keygen -t ed25519 -C "email@example.com"</code></pre>
+
+                        <pre><code class="language-bash">eval "$(ssh-agent -s)"</code></pre>
+
+                        <pre><code class="language-bash">ssh-add ~/.ssh/id_ed25519</code></pre>
+
+                        <pre><code class="language-bash">cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys</code></pre>
+                    </div>
+
+                    <p>When prompted for a file name or passphrase, accept the defaults unless your environment requires
+                        something stricter.</p>
+                </article>
+
+                <article class="step">
+                    <div class="step-number">05</div>
+                    <h3>Add GitHub repository secrets</h3>
+                    <p>
+                        Open your GitHub repository, go to <strong>Settings</strong> then <strong>Secrets and
+                            variables</strong>,
+                        and create these repository secrets.
+                    </p>
+
+                    <ol>
+                        <li><strong>HOST</strong>: your server IP address or hostname.</li>
+                        <li><strong>PORT</strong>: usually <strong>22</strong> unless you changed the SSH port.</li>
+                        <li><strong>SSHKEY</strong>: paste the contents of your private key.</li>
+                        <li><strong>USERNAME</strong>: the Linux user used for deployment.</li>
+                    </ol>
+
+                    <div class="code-panel">
+                        <div class="code-panel-header">
+                            <div>
+                                <strong>Commands to retrieve values</strong>
+                                <span>Run these on the server if needed</span>
+                            </div>
+                        </div>
+                        <pre><code class="language-bash">cat ~/.ssh/id_ed25519</code></pre>
+                    </div>
+
+                    <div class="note">
+                        <strong>Important</strong>
+                        The private key is sensitive. Only store it as a GitHub secret and never commit it to the
+                        repository.
+                    </div>
+                </article>
+
+                <article class="step">
+                    <div class="step-number">06</div>
+                    <h3>Switch the server remote to SSH</h3>
+                    <p>
+                        Update the deployed application so its Git remote uses the SSH URL from GitHub, then fetch the
+                        latest refs.
+                    </p>
+
+                    <div class="code-panel">
+                        <div class="code-panel-header">
+                            <div>
+                                <strong>Repository remote update</strong>
+                                <span>Run these inside the deployed project directory</span>
+                            </div>
+                        </div>
+                        <pre><code class="language-bash">git remote set-url origin git@github.com:USERNAME/REPOSITORY.git
+git fetch
+sudo chmod +x ./.scripts/deploy.sh</code></pre>
+                    </div>
+
+                    <p>Replace <strong>USERNAME/REPOSITORY</strong> with the SSH clone path from your GitHub repository.
+                    </p>
+                </article>
+            </section>
+
+            <section class="footer" aria-labelledby="finish">
+                <h2 id="finish">Final check</h2>
+                <p>
+                    Push a small test commit to the <strong>production</strong> branch and watch the Actions tab in
+                    GitHub.
+                    If the workflow completes successfully, your Laravel deployment pipeline is live and repeatable.
+                </p>
+            </section>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-core.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/plugins/autoloader/prism-autoloader.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-yaml.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/plugins/toolbar/prism-toolbar.min.js"></script>
+    <script
+        src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/plugins/copy-to-clipboard/prism-copy-to-clipboard.min.js"></script>
+</body>
+
+</html>
