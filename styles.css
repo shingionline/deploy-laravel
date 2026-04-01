@@ -288,6 +288,11 @@ div.code-toolbar>.toolbar>.toolbar-item>span {
     margin: 10px;
 }
 
+div.code-toolbar {
+  position: relative;
+  border-bottom: 1px solid #e1ded9;
+}
+
 .step-grid {
     display: grid;
     grid-template-columns: 1fr;
@@ -299,7 +304,6 @@ div.code-toolbar>.toolbar>.toolbar-item>span {
 }
 
 .footer {
-    margin-top: 18px;
     padding: 22px 24px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border);

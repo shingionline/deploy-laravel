@@ -79,61 +79,9 @@
             </section>
 
             <section class="step-grid" aria-label="Deployment steps">
+
                 <article class="step">
                     <div class="step-number">01</div>
-                    <h3>Create the deployment script</h3>
-                    <p>
-                        In the project root, create a <strong>.scripts</strong> directory and add
-                        <strong>deploy.sh</strong>.
-                        This script handles the full server-side deployment sequence.
-                    </p>
-
-                    <div class="code-panel">
-                        <div class="code-panel-header">
-                            <div>
-                                <strong>.scripts/deploy.sh</strong>
-                                <span>Shell script executed on the VPS</span>
-                            </div>
-                        </div>
-                        <pre><code class="language-bash">#!/bin/bash
-set -e
-
-echo "Deployment started ..."
-
-# Enter maintenance mode or continue if already down
-(php artisan down) || true
-
-# Pull the latest version of the app
-git pull origin production
-
-# Install PHP dependencies
-composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
-
-# Refresh Laravel caches
-php artisan clear-compiled
-php artisan optimize
-
-# Build frontend assets
-npm run prod
-
-# Run database migrations
-php artisan migrate --force
-
-# Bring the application back online
-php artisan up
-
-echo "Deployment finished!"</code></pre>
-                    </div>
-
-                    <div class="note">
-                        <strong>Why this order matters</strong>
-                        Maintenance mode prevents users from hitting a half-deployed application while dependencies,
-                        assets, and migrations are being updated.
-                    </div>
-                </article>
-
-                <article class="step">
-                    <div class="step-number">02</div>
                     <h3>Create the GitHub Actions workflow</h3>
                     <p>
                         Store workflows in <strong>.github/workflows</strong>. The job below runs whenever code is
@@ -148,29 +96,36 @@ echo "Deployment finished!"</code></pre>
                                 <span>Workflow that connects via SSH and executes the deploy script</span>
                             </div>
                         </div>
-                        <pre><code class="language-yaml">name: Deploy
+                        <pre><code class="language-yaml">name: Build and deploy
 
 on:
   push:
-  branches:
-    - production
-  pull_request:
-  branches:
-    - production
-
+    branches: [main]
 jobs:
   deploy:
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v2
-    - name: Deploy to server
-    uses: appleboy/ssh-action@master
-    with:
-      host: ${{ secrets.HOST }}
-      username: ${{ secrets.USERNAME }}
-      port: ${{ secrets.PORT }}
-      key: ${{ secrets.SSHKEY }}
-      script: "cd /var/www/html && ./.scripts/deploy.sh"</code></pre>
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy Laravel APP
+        uses: appleboy/ssh-action@v0.1.4
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          port: ${{ secrets.PORT }}
+          key: ${{ secrets.SSHKEY }}
+          script: |
+            cd /var/www/sites/backend
+            eval "$(ssh-agent -s)"
+            ssh-add ~/.ssh/id_ed25519
+            rm .env
+            git pull
+            export COMPOSER_ALLOW_SUPERUSER=1
+            composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+            cp -v .env.production .env
+            php artisan clear-compiled
+            php artisan optimize:clear
+            php artisan migrate --force
+            php artisan db:seed --force
+            php /var/www/sites/backend/artisan horizon:terminate</code></pre>
                     </div>
 
                     <div class="note">
@@ -181,29 +136,7 @@ jobs:
                 </article>
 
                 <article class="step">
-                    <div class="step-number">03</div>
-                    <h3>Commit and publish the deployment branch</h3>
-                    <p>
-                        After adding the new script and workflow, commit them and push a dedicated production branch to
-                        GitHub.
-                    </p>
-
-                    <div class="code-panel">
-                        <div class="code-panel-header">
-                            <div>
-                                <strong>Git commands</strong>
-                                <span>Run locally in your repository</span>
-                            </div>
-                        </div>
-                        <pre><code class="language-bash">git add .scripts/deploy.sh .github/workflows/deploy.yml
-git commit -m "Deployment automation"
-git checkout -b production
-git push -u origin production</code></pre>
-                    </div>
-                </article>
-
-                <article class="step">
-                    <div class="step-number">04</div>
+                    <div class="step-number">02</div>
                     <h3>Generate SSH keys on the server</h3>
                     <p>
                         GitHub Actions needs a private key to authenticate to the server, and the server needs a public
@@ -231,7 +164,7 @@ git push -u origin production</code></pre>
                 </article>
 
                 <article class="step">
-                    <div class="step-number">05</div>
+                    <div class="step-number">03</div>
                     <h3>Add GitHub repository secrets</h3>
                     <p>
                         Open your GitHub repository, go to <strong>Settings</strong> then <strong>Secrets and
@@ -246,7 +179,7 @@ git push -u origin production</code></pre>
                         <li><strong>USERNAME</strong>: the Linux user used for deployment.</li>
                     </ol>
 
-                    <div class="code-panel">
+                    <div class="code-panel" style="margin-top: 16px;">
                         <div class="code-panel-header">
                             <div>
                                 <strong>Commands to retrieve values</strong>
@@ -264,7 +197,7 @@ git push -u origin production</code></pre>
                 </article>
 
                 <article class="step">
-                    <div class="step-number">06</div>
+                    <div class="step-number">04</div>
                     <h3>Switch the server remote to SSH</h3>
                     <p>
                         Update the deployed application so its Git remote uses the SSH URL from GitHub, then fetch the
@@ -279,8 +212,7 @@ git push -u origin production</code></pre>
                             </div>
                         </div>
                         <pre><code class="language-bash">git remote set-url origin git@github.com:USERNAME/REPOSITORY.git
-git fetch
-sudo chmod +x ./.scripts/deploy.sh</code></pre>
+git fetch</code></pre>
                     </div>
 
                     <p>Replace <strong>USERNAME/REPOSITORY</strong> with the SSH clone path from your GitHub repository.
